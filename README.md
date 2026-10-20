@@ -15,7 +15,7 @@ Run the [opencode](https://opencode.ai) **v2** TUI inside VS Code, and push the 
 
 A VS Code extension for **opencode v2**. It runs the agent's terminal UI inside VS Code and pushes the current file or selection into the session as an `@path#Lx-Ly` reference.
 
-It launches the plain `opencode` command in an integrated terminal, sets `OPENCODE_CALLER=vscode`, and writes references into the running TUI with `terminal.sendText`. There is no HTTP client, no stdout parsing and no version probing — see [How it works](#how-it-works).
+It launches the plain `opencode` command in an integrated terminal, uses terminal environment settings to identify the caller and hide session tabs by default, and writes references into the running TUI with `terminal.sendText`. There is no HTTP client, no stdout parsing and no version probing — see [How it works](#how-it-works).
 
 It targets the `@opencode/cli` v2 line, where running `opencode` on its own opens the TUI.
 
@@ -85,10 +85,19 @@ The extension list, editor title bar, and newly created terminals use the OpenCo
 | `ocv2.binary` | `opencode` | Command used to launch the TUI. Accepts a full path or flags, e.g. `opencode --standalone` |
 | `ocv2.terminalName` | `opencode` | Terminal name used to decide whether to reuse a session. Keeping the default lets it reuse a terminal you opened manually |
 | `ocv2.injectOnLaunch` | `false` | Also inject the reference when creating a new terminal. Off by default — see below |
+| `ocv2.hideSessionTabs` | `true` | Hide OpenCode's session tab strip in new terminals. Disable to follow OpenCode's own settings |
+
+### Session tabs
+
+New terminals hide the row of OpenCode session titles by default. This does not delete session history; use `/sessions` in OpenCode to find earlier sessions. The outer VS Code terminal tab remains visible.
+
+After installing this version or changing `ocv2.hideSessionTabs`, run **Open opencode in new tab** (or use the editor title-bar button). Reusing an existing terminal does not change its layout. Set `ocv2.hideSessionTabs` to `false` to follow OpenCode's own tab settings in new terminals.
 
 ## How it works
 
 Terminal only. The extension spawns exactly `opencode` (no flags), sets `OPENCODE_CALLER=vscode`, and writes references into the running TUI with `terminal.sendText`. It never calls opencode's HTTP endpoints, never parses its output, and never probes which CLI version is installed.
+
+With `ocv2.hideSessionTabs` enabled, each new terminal receives `OPENCODE_CLI_CONFIG_CONTENT` with `tabs.mode: "off"` and `tabs.enabled: false`. OpenCode merges this over its global `cli.json`; the extension does not edit that file or session storage. Existing inline JSON settings inherited from the extension process or the current platform's `terminal.integrated.env.*` setting are preserved, except for these two tab toggles. Disabling the setting leaves the inline environment configuration untouched.
 
 ## Known limitations
 
@@ -96,6 +105,8 @@ Terminal only. The extension spawns exactly `opencode` (no flags), sets `OPENCOD
 - **No server-based integration.** Everything goes through the terminal, so anything that needs opencode's HTTP server — diff previews inside the editor, session APIs — is out of scope.
 - **Reuse is decided by terminal name.** A terminal you opened yourself under the configured name (`opencode` by default) will be reused; change `ocv2.terminalName` if you want isolation.
 - **No version detection.** Point `ocv2.binary` at another build and it will simply launch it.
+- **Tab visibility applies at terminal creation.** Reused terminals keep their existing environment. Shell startup scripts or custom launch commands that redefine `OPENCODE_CLI_CONFIG_CONTENT` can override the tab setting.
+- **Inline configuration must be standard JSON.** When hiding tabs, an existing `OPENCODE_CLI_CONFIG_CONTENT` value must be a JSON object without comments or trailing commas; `tabs`, if present, must also be an object. If it cannot be merged, the extension shows a warning and does not create a terminal. Correct the value or disable `ocv2.hideSessionTabs` to launch with the original environment.
 - **References are plain text.** The extension does not create structured attachments or copy unsaved editor contents. Save changes before asking about them. Paths use VS Code's workspace-relative form (with the workspace folder name in multi-root workspaces); keep the OpenCode working directory consistent and review the references before submitting.
 - **Drafts are single-line.** Diagnostic line breaks are flattened, and edited drafts containing line breaks or terminal control characters are rejected. Existing terminal input is neither read nor cleared; check spacing when appending to an existing draft.
 
@@ -108,11 +119,11 @@ npm test             # compile + smoke test
 npm run package      # vsce package → vscode-opencode-v2-<version>.vsix
 ```
 
-`npm test` runs `test/smoke.js`, a dependency-free smoke test. It injects a fake `vscode` module through a `Module._load` hook and loads the compiled `out/extension.js`. Coverage includes terminal reuse and launch behavior, reference formatting, batch selection and invalid files, diagnostic actions and drafts, all four templates, cancellation, terminal closure during dialogs, and English/Chinese localization. These tests do not prove that a real OpenCode TUI receives the text correctly.
+`npm test` runs `test/smoke.js`, a dependency-free smoke test. It injects a fake `vscode` module through a `Module._load` hook and loads the compiled `out/extension.js`. Coverage includes terminal reuse and launch behavior, default tab hiding and its opt-out, inline configuration preservation and invalid input, reference formatting, batch selection and invalid files, diagnostic actions and drafts, all four templates, cancellation, terminal closure during dialogs, and English/Chinese localization. These tests do not prove that a real OpenCode TUI hides the tabs or receives the text correctly.
 
 For interactive verification, open this folder in VS Code and press `F5`:
 
-1. Open a workspace, press `Ctrl+Esc`, and wait for the OpenCode input to appear. Use `Ctrl+Alt+K` to add a selection reference.
+1. Open a workspace and create a new OpenCode terminal. Wait for the input to appear and check that the session tab strip is hidden. Use `Ctrl+Alt+K` to add a selection reference.
 2. Add multiple Explorer files and check their references in the TUI input.
 3. Use a real diagnostic's quick fix, edit the draft, and verify its file, lines, and message in the TUI.
 4. Try each selection template and cancel both the picker and the edit step. Confirm that adding a draft never submits it automatically.

@@ -15,7 +15,7 @@
 
 一个面向 **opencode v2** 的 VS Code 扩展。它在 VS Code 里运行 opencode 的终端界面（TUI），并把当前文件或选区以 `@path#Lx-Ly` 引用注入会话。
 
-实现上只做三件事：在集成终端里启动裸 `opencode` 命令、设置 `OPENCODE_CALLER=vscode`、用 `terminal.sendText` 把引用写进 TUI。没有 HTTP 客户端、不解析 stdout、不探测版本，详见[实现方式](#实现方式)。
+实现上只做三件事：在集成终端里启动裸 `opencode` 命令、通过终端环境标记调用方并默认隐藏会话标签、用 `terminal.sendText` 把引用写进 TUI。没有 HTTP 客户端、不解析 stdout、不探测版本，详见[实现方式](#实现方式)。
 
 对应 `@opencode/cli` 的 v2 版本线，也就是直接运行 `opencode` 就进入 TUI 的那一套。
 
@@ -85,10 +85,19 @@ code --install-extension vscode-opencode-v2-<version>.vsix
 | `ocv2.binary` | `opencode` | 启动 TUI 的命令，可填完整路径或带参数，例如 `opencode --standalone` |
 | `ocv2.terminalName` | `opencode` | 终端名，用于判定是否复用会话。保持默认可复用你手动开的那个终端 |
 | `ocv2.injectOnLaunch` | `false` | 新建终端时也注入引用。默认关闭，原因见下 |
+| `ocv2.hideSessionTabs` | `true` | 在新建终端中隐藏 OpenCode 的会话标签栏；关闭后跟随 OpenCode 自身设置 |
+
+### 会话标签
+
+新建终端默认隐藏 OpenCode 顶部那一排会话标题，不删除历史会话；仍可在 OpenCode 中通过 `/sessions` 查找以前的会话。外层 VS Code 的终端标签继续保留。
+
+安装此版本或修改 `ocv2.hideSessionTabs` 后，请执行 **在新建标签页中打开 opencode**（或点击编辑器标题栏按钮）。复用已有终端不会改变其布局。将 `ocv2.hideSessionTabs` 设为 `false` 后，新建终端会跟随 OpenCode 自身的标签设置。
 
 ## 实现方式
 
 只走终端。扩展只会启动裸 `opencode`（不带任何参数），设置 `OPENCODE_CALLER=vscode`，并用 `terminal.sendText` 把引用写进正在运行的 TUI。它从不调用 opencode 的 HTTP 接口、不解析它的输出、也不探测装的是哪个版本。
+
+启用 `ocv2.hideSessionTabs` 时，每个新建终端会收到包含 `tabs.mode: "off"` 与 `tabs.enabled: false` 的 `OPENCODE_CLI_CONFIG_CONTENT`。OpenCode 将它覆盖合并到全局 `cli.json`；扩展不修改该文件或会话存储。扩展进程继承的、或当前平台 `terminal.integrated.env.*` 中设置的其他内联 JSON 配置会保留，仅覆盖这两个标签开关。关闭此设置后不覆盖内联环境配置。
 
 ## 已知边界
 
@@ -96,6 +105,8 @@ code --install-extension vscode-opencode-v2-<version>.vsix
 - **不提供服务端集成**。一切都走终端，所以需要 opencode HTTP 服务的能力 —— 比如在编辑器里预览 diff、会话接口 —— 不在范围内。
 - **复用判定只看终端名**。你自己开的、名字等于配置值（默认 `opencode`）的终端会被复用；想要隔离就改 `ocv2.terminalName`。
 - **不做版本探测**。把 `ocv2.binary` 指向别的构建，它就只是把它启起来。
+- **标签显隐在新建终端时生效**。复用的终端保留原环境；如果 shell 启动脚本或自定义启动命令重新设置 `OPENCODE_CLI_CONFIG_CONTENT`，可能覆盖标签设置。
+- **内联配置须为标准 JSON**。隐藏标签时，已有 `OPENCODE_CLI_CONFIG_CONTENT` 必须是不含注释或尾逗号的 JSON 对象，`tabs`（如有）也须为对象。无法合并时提示并取消创建终端；修正该值，或关闭 `ocv2.hideSessionTabs` 后即可按原环境启动。
 - **引用是普通文本**。扩展不创建结构化附件，也不复制编辑器尚未保存的内容，请先保存改动。路径采用 VS Code 的工作区相对形式（多根工作区会带工作区文件夹名称），请保持 OpenCode 工作目录一致，并在提交前检查引用。
 - **草稿为单行**。诊断换行会合并；编辑后的草稿如果包含换行或终端控制字符，则不会发送。扩展不会读取或清空终端已有输入，向已有草稿追加时请检查分隔空格。
 
@@ -108,11 +119,11 @@ npm test             # 编译 + 冒烟测试
 npm run package      # vsce package → vscode-opencode-v2-<version>.vsix
 ```
 
-`npm test` 跑的是 `test/smoke.js`，一个零依赖冒烟测试：通过 `Module._load` 钩子注入假的 `vscode` 模块，加载编译产物 `out/extension.js`。覆盖终端复用和启动行为、引用格式、批量选择及无效文件、诊断动作与草稿、四个模板、取消、弹窗期间终端关闭和中英文文案。它不能证明真实 OpenCode TUI 已正确接收内容。
+`npm test` 跑的是 `test/smoke.js`，一个零依赖冒烟测试：通过 `Module._load` 钩子注入假的 `vscode` 模块，加载编译产物 `out/extension.js`。覆盖终端复用和启动行为、默认隐藏标签与关闭开关、内联配置保留与异常值、引用格式、批量选择及无效文件、诊断动作与草稿、四个模板、取消、弹窗期间终端关闭和中英文文案。它不能证明真实 OpenCode TUI 已隐藏标签或正确接收内容。
 
 交互验证时，在 VS Code 里打开本目录按 `F5`：
 
-1. 打开工作区，按 `Ctrl+Esc`，等待 OpenCode 输入框出现；用 `Ctrl+Alt+K` 加入选区引用。
+1. 打开工作区并新建 OpenCode 终端，等待输入框出现，确认会话标签栏已隐藏；用 `Ctrl+Alt+K` 加入选区引用。
 2. 从资源管理器加入多个文件，检查 TUI 输入框里的引用。
 3. 使用一条真实诊断的快速修复，编辑草稿，核对 TUI 中的文件、行号和问题文本。
 4. 逐个使用选区模板，并分别取消选择和编辑步骤。确认加入草稿不会自动提交。

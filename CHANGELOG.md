@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-10-20
+
+### Changed
+
+- 插件新建的 OpenCode 终端默认隐藏会话标签栏，保留历史会话，可通过 `/sessions` 查找
+- 新增 `ocv2.hideSessionTabs` 设置，关闭后新建终端跟随 OpenCode 自身配置；已有终端需重新创建才能应用变化
+- 使用终端环境传入标签开关，保留其他内联 JSON 配置，不修改全局配置文件或会话数据；无法合并时提示并取消创建终端
+- 补充中英文设置、使用说明与默认隐藏、关闭开关、环境合并和终端复用的冒烟测试
+
 ## [0.2.1] - 2026-10-13
 
 ### Changed
@@ -45,7 +54,8 @@
 - 只走终端通道：不调用 opencode 的 HTTP 接口、不解析 stdout、不探测版本，因此不受 CLI 接口变更影响
 - 终端复用依据名字 `opencode`；需要隔离时改 `ocv2.terminalName`
 
-[Unreleased]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.2...HEAD
+[0.2.2]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/ThinkDonk/vscode-opencode-v2/releases/tag/v0.1.0
