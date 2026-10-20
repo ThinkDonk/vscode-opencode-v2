@@ -26,6 +26,7 @@ function makeStub(options = {}) {
     terminalName: options.terminalName ?? "opencode",
     binary: options.binary ?? "opencode",
     injectOnLaunch: options.injectOnLaunch ?? false,
+    hideSessionTabs: options.hideSessionTabs ?? true,
   }
 
   class Terminal {
@@ -79,7 +80,7 @@ function makeStub(options = {}) {
       async showInformationMessage(message) { state.information.push(message) },
     },
     workspace: {
-      getConfiguration: () => ({ get: (key) => config[key] }),
+      getConfiguration: section => ({ get: key => section === "terminal.integrated" ? options.terminalEnv : config[key] }),
       workspaceFolders: [{ uri: uri("/w") }],
       getWorkspaceFolder: (uri) => (options.inWorkspace === false || !uri.path.startsWith("/w/") ? undefined : { uri }),
       asRelativePath: (uri) => options.relativePath ?? uri.path.slice(3),
@@ -167,6 +168,92 @@ test("createTerminal 传入 OPENCODE_CALLER=vscode 与分屏位置", () => {
   assert.strictEqual(opts.location.viewColumn, stub.vscode.ViewColumn.Beside)
   assert.strictEqual(opts.iconPath.light.path, "/extension/images/icon-light.svg")
   assert.strictEqual(opts.iconPath.dark.path, "/extension/images/icon-dark.svg")
+})
+
+test("默认隐藏新建终端的会话标签，启动命令仍为裸 opencode", () => {
+  const manifest = require("../package.json")
+  assert.strictEqual(manifest.contributes.configuration.properties["ocv2.hideSessionTabs"].default, true)
+  for (const command of ["ocv2.openTerminal", "ocv2.openNewTerminal"]) {
+    const stub = makeStub({ terminalEnv: { OPENCODE_CLI_CONFIG_CONTENT: null } })
+    loadExtension(stub).activate({ subscriptions: [] })
+    stub.state.commands.get(command)()
+    const { opts, terminal } = stub.state.created[0]
+    assert.deepStrictEqual(JSON.parse(opts.env.OPENCODE_CLI_CONFIG_CONTENT), { tabs: { mode: "off", enabled: false } })
+    assert.deepStrictEqual(terminal.sent, [{ text: "opencode", addNewline: true }])
+  }
+})
+
+test("关闭隐藏开关后不覆盖 OpenCode 内联配置，自定义启动命令保持原样", () => {
+  const stub = makeStub({ hideSessionTabs: false, binary: "custom-opencode", terminalEnv: { OPENCODE_CLI_CONFIG_CONTENT: "{invalid}" } })
+  loadExtension(stub).activate({ subscriptions: [] })
+  stub.state.commands.get("ocv2.openTerminal")()
+  const { opts, terminal } = stub.state.created[0]
+  assert.deepStrictEqual(opts.env, { OPENCODE_CALLER: "vscode" })
+  assert.deepStrictEqual(terminal.sent, [{ text: "custom-opencode", addNewline: true }])
+  assert.deepStrictEqual(stub.state.warnings, [])
+})
+
+test("隐藏标签时保留继承的其他 CLI 配置，只覆盖标签开关且不修改进程环境", () => {
+  const key = "OPENCODE_CLI_CONFIG_CONTENT"
+  const previous = process.env[key]
+  const inherited = { theme: { name: "opencode" }, tabs: { mode: "on", enabled: true, scope: "global", layout: "vertical" } }
+  process.env[key] = JSON.stringify(inherited)
+  try {
+    const stub = makeStub()
+    loadExtension(stub).activate({ subscriptions: [] })
+    stub.state.commands.get("ocv2.openTerminal")()
+    assert.deepStrictEqual(JSON.parse(stub.state.created[0].opts.env[key]), {
+      theme: { name: "opencode" }, tabs: { mode: "off", enabled: false, scope: "global", layout: "vertical" },
+    })
+    assert.strictEqual(process.env[key], JSON.stringify(inherited))
+  } finally {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+  }
+})
+
+test("合并当前平台的终端环境配置，显式 null 不再继承进程配置", () => {
+  const key = "OPENCODE_CLI_CONFIG_CONTENT"
+  const previous = process.env[key]
+  process.env[key] = JSON.stringify({ theme: { name: "inherited" } })
+  try {
+    for (const configured of [JSON.stringify({ theme: { name: "terminal" }, tabs: { scope: "cwd" } }), null]) {
+      const terminalEnv = { [key]: configured }
+      const stub = makeStub({ terminalEnv })
+      loadExtension(stub).activate({ subscriptions: [] })
+      stub.state.commands.get("ocv2.openNewTerminal")()
+      assert.deepStrictEqual(JSON.parse(stub.state.created[0].opts.env[key]), configured === null
+        ? { tabs: { mode: "off", enabled: false } }
+        : { theme: { name: "terminal" }, tabs: { scope: "cwd", mode: "off", enabled: false } })
+      assert.strictEqual(terminalEnv[key], configured)
+      assert.strictEqual(process.env[key], JSON.stringify({ theme: { name: "inherited" } }))
+    }
+  } finally {
+    if (previous === undefined) delete process.env[key]
+    else process.env[key] = previous
+  }
+})
+
+test("无法合并内联配置时提示，不丢弃配置或创建终端", () => {
+  for (const value of ["{invalid}", "null", "[]", "42", '{"tabs":false}', '{"tabs":null}', '{"tabs":[]}']) {
+    const stub = makeStub({ language: "en", terminalEnv: { OPENCODE_CLI_CONFIG_CONTENT: value } })
+    loadExtension(stub).activate({ subscriptions: [] })
+    stub.state.commands.get("ocv2.openTerminal")()
+    assert.strictEqual(stub.state.created.length, 0, value)
+    assert.strictEqual(stub.state.warnings.length, 1, value)
+    assert.match(stub.state.warnings[0], /OPENCODE_CLI_CONFIG_CONTENT/)
+  }
+})
+
+test("复用已有终端不重新配置或发送隐藏标签命令", () => {
+  const existing = new (makeStub().Terminal)("opencode")
+  const stub = makeStub({ terminals: [existing], terminalEnv: { OPENCODE_CLI_CONFIG_CONTENT: "{invalid}" } })
+  loadExtension(stub).activate({ subscriptions: [] })
+  stub.state.commands.get("ocv2.openTerminal")()
+  assert.strictEqual(existing.shown, 1)
+  assert.deepStrictEqual(existing.sent, [])
+  assert.strictEqual(stub.state.created.length, 0)
+  assert.deepStrictEqual(stub.state.warnings, [])
 })
 
 test("已存在同名终端时复用，并把多行选区引用送进去", () => {

@@ -2,6 +2,7 @@ import * as vscode from "vscode"
 
 // tsc 输出 CommonJS；语言表随扩展打包，不需要引入运行时本地化依赖。
 declare function require(path: string): Record<string, string>
+declare const process: { platform: string; env: Record<string, string | undefined> }
 
 /** opencode 用它识别调用方，官方扩展也设这个变量 */
 const CALLER_ENV = { OPENCODE_CALLER: "vscode" }
@@ -31,6 +32,7 @@ type Settings = {
   terminalName: string
   binary: string
   injectOnLaunch: boolean
+  hideSessionTabs: boolean
 }
 
 function settings(): Settings {
@@ -39,6 +41,7 @@ function settings(): Settings {
     terminalName: config.get<string>("terminalName", "opencode"),
     binary: config.get<string>("binary", "opencode"),
     injectOnLaunch: config.get<boolean>("injectOnLaunch", false),
+    hideSessionTabs: config.get<boolean>("hideSessionTabs", true),
   }
 }
 
@@ -181,11 +184,35 @@ async function sendDiagnostics(uri?: vscode.Uri, diagnostic?: vscode.Diagnostic)
   await editDraft(terminal, `${text("prompt.diagnostics")} ${problems.join(" | ")}`)
 }
 
-function launch(name: string, binary: string, extensionUri: vscode.Uri): vscode.Terminal {
+function terminalEnv(hideSessionTabs: boolean): Record<string, string> | undefined {
+  if (!hideSessionTabs) return { ...CALLER_ENV }
+  const key = "OPENCODE_CLI_CONFIG_CONTENT"
+  const platform = process.platform === "win32" ? "windows" : process.platform === "darwin" ? "osx" : "linux"
+  const configured = vscode.workspace.getConfiguration("terminal.integrated")
+    .get<Record<string, string | null>>(`env.${platform}`)?.[key]
+  const inherited = configured === undefined ? process.env[key] : configured
+  try {
+    const config = JSON.parse(inherited || "{}")
+    const isObject = (value: unknown) => value !== null && typeof value === "object" && !Array.isArray(value)
+    if (!isObject(config) || (config.tabs !== undefined && !isObject(config.tabs))) throw new Error("Invalid CLI config")
+    return {
+      ...CALLER_ENV,
+      // 同时覆盖新旧开关，保留用户的其他内联配置；不改全局 cli.json。
+      [key]: JSON.stringify({ ...config, tabs: { ...config.tabs, mode: "off", enabled: false } }),
+    }
+  } catch {
+    void vscode.window.showWarningMessage(text("message.invalidCliConfig"))
+    return undefined
+  }
+}
+
+function launch(name: string, binary: string, extensionUri: vscode.Uri, hideSessionTabs: boolean): vscode.Terminal | undefined {
+  const env = terminalEnv(hideSessionTabs)
+  if (!env) return undefined
   const terminal = vscode.window.createTerminal({
     name,
     location: { viewColumn: vscode.ViewColumn.Beside, preserveFocus: false },
-    env: CALLER_ENV,
+    env,
     iconPath: {
       light: vscode.Uri.joinPath(extensionUri, "images", "icon-light.svg"),
       dark: vscode.Uri.joinPath(extensionUri, "images", "icon-dark.svg"),
@@ -225,7 +252,7 @@ async function useTemplate() {
 
 export function activate(context: vscode.ExtensionContext) {
   function open(forceNew: boolean) {
-    const { terminalName, binary, injectOnLaunch } = settings()
+    const { terminalName, binary, injectOnLaunch, hideSessionTabs } = settings()
 
     const existing = forceNew ? undefined : findTerminal(terminalName)
     if (existing) {
@@ -235,7 +262,8 @@ export function activate(context: vscode.ExtensionContext) {
       return
     }
 
-    const terminal = launch(terminalName, binary, context.extensionUri)
+    const terminal = launch(terminalName, binary, context.extensionUri, hideSessionTabs)
+    if (!terminal) return
     const ref = activeFileRef()
     if (ref && injectOnLaunch) terminal.sendText(ref, false)
   }

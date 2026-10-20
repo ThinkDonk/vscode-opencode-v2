@@ -130,6 +130,11 @@
           "type": "boolean",
           "default": false,
           "description": "%config.injectOnLaunch%"
+        },
+        "ocv2.hideSessionTabs": {
+          "type": "boolean",
+          "default": true,
+          "description": "%config.hideSessionTabs%"
         }
       }
     }

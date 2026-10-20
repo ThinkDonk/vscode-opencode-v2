@@ -15,6 +15,8 @@
   "dialog.draftHelp": "Confirm to add this draft to the existing terminal. Press Enter in OpenCode when ready to send.",
   "message.noDiagnostics": "This file has no errors or warnings reported by VS Code.",
   "message.invalidDraft": "Enter a non-empty, single-line prompt without terminal control characters.",
+  "message.invalidCliConfig": "Cannot hide OpenCode session tabs: OPENCODE_CLI_CONFIG_CONTENT must be a standard JSON object, with tabs also an object if present. Fix the environment value or disable ocv2.hideSessionTabs, then open a new terminal.",
+  "config.hideSessionTabs": "Hide OpenCode's session tab strip in newly created terminals. Session history is kept. Disable to follow OpenCode's settings. Reused terminals are unaffected; open a new terminal after changing this setting.",
   "prompt.diagnostics": "Explain the causes of these problems and suggest fixes:",
   "command.usePromptTemplate": "Use an opencode prompt template for selection",
   "message.selectCode": "Select the code you want opencode to work with first.",

@@ -15,6 +15,8 @@
   "dialog.draftHelp": "确认后将草稿加入已有终端；准备好后再到 OpenCode 按回车发送。",
   "message.noDiagnostics": "VS Code 当前未报告此文件的错误或警告。",
   "message.invalidDraft": "请输入非空的单行提示词，不能包含终端控制字符。",
+  "message.invalidCliConfig": "无法隐藏 OpenCode 会话标签：OPENCODE_CLI_CONFIG_CONTENT 必须是标准 JSON 对象，其中 tabs（如有）也必须是对象。请修正环境变量，或关闭 ocv2.hideSessionTabs 后新建终端。",
+  "config.hideSessionTabs": "在新建终端中隐藏 OpenCode 的会话标签栏，保留历史会话。关闭后跟随 OpenCode 自身设置。复用的已有终端不受影响；修改后需新建终端。",
   "prompt.diagnostics": "请解释以下问题的原因，并给出修复建议：",
   "command.usePromptTemplate": "为选区使用 opencode 提示词模板",
   "message.selectCode": "请先选中希望 opencode 处理的代码。",
