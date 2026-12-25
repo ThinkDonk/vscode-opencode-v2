@@ -1,11 +1,16 @@
 import * as vscode from "vscode"
 
-// tsc 输出 CommonJS；语言表随扩展打包，不需要引入运行时本地化依赖。
+// 只声明实际用到的 Node 接口，保持扩展零运行时依赖。
+declare function require(path: "node:child_process"): {
+  execFile(file: string, args: string[], options: { windowsHide: boolean; timeout: number },
+    callback: (error: Error | null, stdout: string) => void): void
+}
 declare function require(path: string): Record<string, string>
 declare const process: { platform: string; env: Record<string, string | undefined> }
 
 /** opencode 用它识别调用方，官方扩展也设这个变量 */
 const CALLER_ENV = { OPENCODE_CALLER: "vscode" }
+const { execFile } = require("node:child_process")
 const english: Record<string, string> = require("../package.nls.json")
 const chinese: Record<string, string> = require("../package.nls.zh-cn.json")
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/
@@ -33,6 +38,7 @@ type Settings = {
   binary: string
   injectOnLaunch: boolean
   hideSessionTabs: boolean
+  nativePaste: boolean
 }
 
 function settings(): Settings {
@@ -42,6 +48,7 @@ function settings(): Settings {
     binary: config.get<string>("binary", "opencode"),
     injectOnLaunch: config.get<boolean>("injectOnLaunch", false),
     hideSessionTabs: config.get<boolean>("hideSessionTabs", true),
+    nativePaste: config.get<boolean>("nativePaste", true),
   }
 }
 
@@ -63,6 +70,46 @@ function existingTerminal(): vscode.Terminal | undefined {
   const terminal = findTerminal(settings().terminalName)
   if (!terminal) void vscode.window.showWarningMessage(text("message.noTerminal"))
   return terminal
+}
+
+function pasteTarget(): vscode.Terminal | undefined {
+  const terminal = vscode.window.activeTerminal
+  if (!terminal || vscode.env.remoteName) return undefined
+  const { nativePaste, terminalName } = settings()
+  return nativePaste && terminal.name === terminalName ? terminal : undefined
+}
+
+// 资源管理器的“复制”提供文件列表。只在没有文本时查询，截图本身由 TUI 读取。
+async function clipboardImages(): Promise<string[] | undefined> {
+  if (process.platform !== "win32" || !process.env.SystemRoot || await vscode.env.clipboard.readText()) return
+  const powershell = process.env.SystemRoot + "\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+  const script = [
+    "$ErrorActionPreference = 'Stop'",
+    "Add-Type -AssemblyName System.Windows.Forms",
+    "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)",
+    "ConvertTo-Json -Compress -InputObject @([Windows.Forms.Clipboard]::GetFileDropList())",
+  ].join("; ")
+  const output = await new Promise<string>((resolve, reject) => {
+    execFile(powershell, ["-NoProfile", "-NonInteractive", "-STA", "-Command", script],
+      { windowsHide: true, timeout: 2500 }, (error, stdout) => error ? reject(error) : resolve(stdout))
+  })
+  const paths: unknown = JSON.parse(output)
+  // 只接受本地图片，整批验证，禁止剪贴板中的字符提前结束粘贴或提交输入。
+  if (!Array.isArray(paths) || !paths.length || !paths.every(path =>
+    typeof path === "string" && !controlCharacters.test(path) &&
+    /^[a-z]:\\[^"<>:|?*]+\.(png|jpe?g|gif|webp|avif)$/i.test(path))) return
+  return paths
+}
+
+async function paste() {
+  const terminal = pasteTarget()
+  if (!terminal) return
+  // 系统不支持读取文件列表时，仍让 OpenCode 处理原生 Ctrl+V。
+  const paths = await clipboardImages().catch(() => undefined)
+  if (!vscode.window.state.focused || terminal !== pasteTarget() || !vscode.window.terminals.includes(terminal)) return
+  // 用终端的括号粘贴协议触发 TUI 的附件解析，普通 sendText(path) 只会逐字输入路径。
+  const input = paths ? `\x1b[200~${paths.map(path => `"${path}"`).join(" ")}\x1b[201~` : "\x16"
+  terminal.sendText(input, false)
 }
 
 // 异步选择期间终端可能已关闭。不要另建终端或把草稿转发给另一个会话。
@@ -251,6 +298,11 @@ async function useTemplate() {
 }
 
 export function activate(context: vscode.ExtensionContext) {
+  function updatePasteContext() {
+    void vscode.commands.executeCommand("setContext", "ocv2.pasteEnabled", !!pasteTarget())
+  }
+  updatePasteContext()
+
   function open(forceNew: boolean) {
     const { terminalName, binary, injectOnLaunch, hideSessionTabs } = settings()
 
@@ -269,6 +321,16 @@ export function activate(context: vscode.ExtensionContext) {
   }
 
   context.subscriptions.push(
+    vscode.window.onDidChangeActiveTerminal(updatePasteContext),
+    vscode.window.onDidChangeTerminalState(updatePasteContext),
+    // 启动期间 VS Code 可能先显示 shell 名，随后才更新为配置的终端名。
+    vscode.window.tabGroups.onDidChangeTabs(event => {
+      if (event.changed.some(tab => tab.input instanceof vscode.TabInputTerminal)) updatePasteContext()
+    }),
+    vscode.workspace.onDidChangeConfiguration(event => {
+      if (event.affectsConfiguration("ocv2")) updatePasteContext()
+    }),
+    vscode.commands.registerCommand("ocv2.paste", paste),
     vscode.commands.registerCommand("ocv2.openTerminal", () => open(false)),
     vscode.commands.registerCommand("ocv2.openNewTerminal", () => open(true)),
     vscode.commands.registerCommand("ocv2.addFilesToTerminal", addFiles),

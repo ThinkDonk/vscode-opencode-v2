@@ -1,6 +1,8 @@
 {
   "extension.description": "在 VS Code 里启动 opencode v2 的 TUI，并把当前文件或选区以 @path#Lx-Ly 引用注入会话",
   "command.openTerminal": "打开 opencode",
+  "command.paste": "粘贴到 opencode",
+  "config.nativePaste": "在当前聚焦的本地 OpenCode 终端中，由 TUI 处理文字和截图粘贴。Windows 还支持粘贴从资源管理器复制的图片文件。关闭后恢复终端默认粘贴快捷键。",
   "command.openNewTerminal": "在新建标签页中打开 opencode",
   "command.addFilepathToTerminal": "把文件引用加入 opencode",
   "command.addFilesToTerminal": "把选中的文件加入 opencode",

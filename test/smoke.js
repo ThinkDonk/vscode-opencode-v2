@@ -20,6 +20,9 @@ function makeStub(options = {}) {
     information: [],
     providers: [],
     diagnosticQueries: [],
+    contexts: {},
+    fileQueries: [],
+    textQueries: 0,
   }
 
   const config = {
@@ -27,6 +30,7 @@ function makeStub(options = {}) {
     binary: options.binary ?? "opencode",
     injectOnLaunch: options.injectOnLaunch ?? false,
     hideSessionTabs: options.hideSessionTabs ?? true,
+    nativePaste: options.nativePaste ?? true,
   }
 
   class Terminal {
@@ -46,13 +50,23 @@ function makeStub(options = {}) {
   const vscode = {
     Uri: { joinPath: (base, ...segments) => uri(path.posix.join(base.path, ...segments)) },
     ViewColumn: { Beside: -2 },
+    TabInputTerminal: class {},
     FileType: { File: 1, Directory: 2 },
-    env: { language: options.language ?? "zh-cn" },
+    env: {
+      language: options.language ?? "zh-cn",
+      remoteName: options.remoteName,
+      clipboard: { async readText() { state.textQueries++; return options.clipboardText ?? "" } },
+    },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
     CodeActionKind: { QuickFix: "quickfix" },
     CodeAction: class { constructor(title, kind) { this.title = title; this.kind = kind } },
     window: {
       activeTextEditor: options.activeTextEditor,
+      activeTerminal: options.activeTerminal,
+      state: { focused: true },
+      tabGroups: { onDidChangeTabs(fn) { state.tabsChanged = fn; return { dispose() {} } } },
+      onDidChangeActiveTerminal(fn) { state.activeChanged = fn; return { dispose() {} } },
+      onDidChangeTerminalState(fn) { state.terminalChanged = fn; return { dispose() {} } },
       terminals: state.terminals,
       createTerminal(opts) {
         const terminal = new Terminal(opts.name)
@@ -80,6 +94,7 @@ function makeStub(options = {}) {
       async showInformationMessage(message) { state.information.push(message) },
     },
     workspace: {
+      onDidChangeConfiguration(fn) { state.configChanged = fn; return { dispose() {} } },
       getConfiguration: section => ({ get: key => section === "terminal.integrated" ? options.terminalEnv : config[key] }),
       workspaceFolders: [{ uri: uri("/w") }],
       getWorkspaceFolder: (uri) => (options.inWorkspace === false || !uri.path.startsWith("/w/") ? undefined : { uri }),
@@ -90,6 +105,10 @@ function makeStub(options = {}) {
       } },
     },
     commands: {
+      async executeCommand(id, key, value) {
+        assert.strictEqual(id, "setContext")
+        state.contexts[key] = value
+      },
       registerCommand(id, handler) {
         state.commands.set(id, handler)
         return { dispose() {} }
@@ -104,13 +123,21 @@ function makeStub(options = {}) {
     },
   }
 
-  return { vscode, state, Terminal }
+  const childProcess = {
+    execFile(file, args, settings, callback) {
+      state.fileQueries.push({ file, args, settings })
+      options.beforeQueryResult?.(vscode, state)
+      callback(options.queryError, options.output ?? "[]")
+    },
+  }
+  return { vscode, state, Terminal, config, childProcess }
 }
 
 function loadExtension(stub) {
   const originalLoad = Module._load
   Module._load = function (request, ...rest) {
     if (request === "vscode") return stub.vscode
+    if (request === "node:child_process") return stub.childProcess
     return originalLoad.call(this, request, ...rest)
   }
   try {
@@ -145,6 +172,127 @@ function test(name, fn) {
 function lastSent(terminal) {
   return terminal.sent[terminal.sent.length - 1]
 }
+
+function pasteStub(options = {}) {
+  const { Terminal } = makeStub()
+  const first = new Terminal("opencode")
+  const active = new Terminal("opencode")
+  const stub = makeStub({ terminals: [first, active], activeTerminal: active, ...options })
+  loadExtension(stub).activate({ subscriptions: [] })
+  return { ...stub, first, active, paste: stub.state.commands.get("ocv2.paste") }
+}
+
+// CI 在 Linux 上运行。只替换平台条件，Windows 文件列表由 stub 提供。
+async function onWindows(testCase) {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")
+  const root = process.env.SystemRoot
+  try {
+    Object.defineProperty(process, "platform", { value: "win32" })
+    process.env.SystemRoot = "C:\\Windows"
+    await testCase()
+  } finally {
+    Object.defineProperty(process, "platform", platform)
+    if (root === undefined) delete process.env.SystemRoot
+    else process.env.SystemRoot = root
+  }
+}
+
+test("粘贴仅在匹配的全屏终端聚焦时绑定，配置和活动终端变化立即生效", () => {
+  const { contributes } = require("../package.json")
+  const key = contributes.keybindings.find(item => item.command === "ocv2.paste")
+  assert.strictEqual(key.key, "ctrl+v")
+  assert.strictEqual(key.mac, "cmd+v")
+  assert.strictEqual(key.when, "terminalFocus && terminalAltBufferActive && ocv2.pasteEnabled")
+  assert.deepStrictEqual(contributes.configurationDefaults["terminal.integrated.commandsToSkipShell"], ["ocv2.paste"])
+  assert.strictEqual(contributes.configuration.properties["ocv2.nativePaste"].default, true)
+  const { state, config, vscode, active } = pasteStub()
+  const enabled = () => state.contexts["ocv2.pasteEnabled"]
+  assert.strictEqual(enabled(), true)
+  vscode.window.activeTerminal = undefined
+  state.activeChanged()
+  assert.strictEqual(enabled(), false)
+  active.name = "custom"
+  vscode.window.activeTerminal = active
+  state.activeChanged(active)
+  assert.strictEqual(enabled(), false)
+  config.terminalName = "custom"
+  state.configChanged({ affectsConfiguration: key => key === "ocv2" })
+  assert.strictEqual(enabled(), true)
+  active.name = "pwsh"
+  state.terminalChanged(active)
+  assert.strictEqual(enabled(), false)
+  active.name = "custom"
+  state.tabsChanged({ changed: [{ input: new vscode.TabInputTerminal() }] })
+  assert.strictEqual(enabled(), true)
+  config.nativePaste = false
+  state.configChanged({ affectsConfiguration: () => true })
+  assert.strictEqual(enabled(), false)
+})
+
+test("截图和文字只向当前同名终端发送一次 Ctrl+V，无回车，不切换焦点", () => onWindows(async () => {
+  for (const clipboardText of ["", "中文\nmultiple lines"]) {
+    const { paste, first, active, state } = pasteStub({ clipboardText })
+    await paste()
+    assert.deepStrictEqual(first.sent, [])
+    assert.deepStrictEqual(active.sent, [{ text: "\x16", addNewline: false }])
+    assert.strictEqual(active.shown, 0)
+    assert.strictEqual(state.fileQueries.length, clipboardText ? 0 : 1)
+  }
+}))
+
+test("资源管理器复制的单图和多图以一次括号粘贴送达，保留空格、中文和顺序", () => onWindows(async () => {
+  const a = "C:\\文件 夹\\样本 一.png"
+  const b = "D:\\a & b\\another.JPG"
+  for (const paths of [[a], [a, b]]) {
+    const { paste, active, first, state } = pasteStub({ output: JSON.stringify(paths) })
+    await paste()
+    assert.deepStrictEqual(first.sent, [])
+    assert.deepStrictEqual(active.sent, [{
+      text: '\x1b[200~"' + paths.join('" "') + '"\x1b[201~', addNewline: false,
+    }])
+    const query = state.fileQueries[0]
+    assert.strictEqual(query.file, "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe")
+    assert.ok(query.settings.windowsHide && query.settings.timeout > 0)
+    assert.ok(query.args.includes("-NoProfile"))
+    assert.ok(!query.args.join(" ").includes(a))
+  }
+}))
+
+test("混合文件、非本地路径、控制字符与读取失败不注入路径，仍保留原生粘贴", () => onWindows(async () => {
+  const valid = "D:\\pic.png"
+  for (const options of [
+    ...["D:\\other.ts", "other.png", "\\\\server\\x.png", "C:\\a\nb.jpg", 'C:\\a".jpg',
+      "D:\\a\x1b[201~.png", "D:\\a\u2028.jpg", null].map(value => ({ output: JSON.stringify([valid, value]) })),
+    { queryError: new Error("timeout") }, { output: "invalid" }, { output: "{}" },
+  ]) {
+    const { paste, active } = pasteStub(options)
+    await paste()
+    assert.deepStrictEqual(active.sent, [{ text: "\x16", addNewline: false }])
+  }
+}))
+
+test("普通终端、关闭开关、无焦点终端和远程窗口不接管粘贴或读取剪贴板", () => onWindows(async () => {
+  for (const options of [{ terminalName: "custom" }, { nativePaste: false }, { activeTerminal: undefined }, { remoteName: "ssh-remote" }]) {
+    const { paste, first, active, state } = pasteStub(options)
+    assert.strictEqual(state.contexts["ocv2.pasteEnabled"], false)
+    await paste()
+    assert.strictEqual(state.textQueries, 0)
+    assert.deepStrictEqual([...first.sent, ...active.sent, ...state.created, ...state.fileQueries], [])
+  }
+}))
+
+test("异步读取期间窗口失焦、终端关闭、改名或切换同名终端均不发送", () => onWindows(async () => {
+  for (const beforeQueryResult of [
+    vscode => { vscode.window.state.focused = false },
+    (vscode, state) => state.terminals.pop(),
+    vscode => { vscode.window.activeTerminal.name = "other" },
+    (vscode, state) => { vscode.window.activeTerminal = state.terminals[0] },
+  ]) {
+    const { paste, first, active } = pasteStub({ beforeQueryResult, output: '["C:\\\\x.png"]' })
+    await paste()
+    assert.deepStrictEqual([...first.sent, ...active.sent], [])
+  }
+}))
 
 test("新建终端时只发裸 opencode，不带 --port，且不注入引用", () => {
   const stub = makeStub({ activeTextEditor: editorWith(multiLine) })
