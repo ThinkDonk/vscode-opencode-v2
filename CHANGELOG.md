@@ -4,6 +4,14 @@
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-25
+
+### Fixed
+
+- 在聚焦的本地 OpenCode 全屏终端内，`Ctrl+V`（macOS 为 `Cmd+V`）交给 TUI 处理，支持粘贴截图和文字
+- 支持从 Windows 资源管理器复制一张或多张本地图片并粘贴为附件，保留含空格及中文的路径，不自动发送
+- 新增 `ocv2.nativePaste` 开关。关闭后恢复默认粘贴，切换终端或窗口失焦时取消尚未完成的粘贴
+
 ## [0.2.2] - 2026-10-20
 
 ### Changed
@@ -54,7 +62,8 @@
 - 只走终端通道：不调用 opencode 的 HTTP 接口、不解析 stdout、不探测版本，因此不受 CLI 接口变更影响
 - 终端复用依据名字 `opencode`；需要隔离时改 `ocv2.terminalName`
 
-[Unreleased]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.2...HEAD
+[Unreleased]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/ThinkDonk/vscode-opencode-v2/compare/v0.1.0...v0.2.0

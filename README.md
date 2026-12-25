@@ -15,7 +15,7 @@ Run the [opencode](https://opencode.ai) **v2** TUI inside VS Code, and push the 
 
 A VS Code extension for **opencode v2**. It runs the agent's terminal UI inside VS Code and pushes the current file or selection into the session as an `@path#Lx-Ly` reference.
 
-It launches the plain `opencode` command in an integrated terminal, uses terminal environment settings to identify the caller and hide session tabs by default, and writes references into the running TUI with `terminal.sendText`. There is no HTTP client, no stdout parsing and no version probing — see [How it works](#how-it-works).
+It launches the plain `opencode` command in an integrated terminal, uses terminal environment settings to identify the caller and hide session tabs by default, and sends references and paste keystrokes with `terminal.sendText`. There is no HTTP client, no stdout parsing and no version probing — see [How it works](#how-it-works).
 
 It targets the `@opencode/cli` v2 line, where running `opencode` on its own opens the TUI.
 
@@ -26,6 +26,7 @@ It targets the `@opencode/cli` v2 line, where running `opencode` on its own open
 | Open opencode | `Ctrl+Esc` | `Cmd+Esc` |
 | Open opencode in new tab | `Ctrl+Shift+Esc` | `Cmd+Shift+Esc` |
 | Add file reference to opencode | `Ctrl+Alt+K` | `Cmd+Alt+K` |
+| Paste into the local OpenCode prompt | `Ctrl+V` | `Cmd+V` |
 | Add selected files to opencode | Explorer context menu / Command Palette | Same |
 | Add errors / warnings to opencode | Editor context menu / Command Palette / diagnostic quick fix | Same |
 | Use an opencode prompt template for selection | Editor context menu / Command Palette | Same |
@@ -35,6 +36,14 @@ It targets the `@opencode/cli` v2 line, where running `opencode` on its own open
 - **Add file reference to opencode** only injects into an already running terminal — it never launches one.
 
 The reference format matches opencode's `@` syntax: `@src/main.ts`, or `@src/main.ts#L37` for a single-line selection, or `@src/main.ts#L37-42` for multiple lines. The text is inserted without a trailing newline, so you can keep typing before sending.
+
+### Paste screenshots and image files
+
+Wait for the OpenCode prompt, click it, and press `Ctrl+V` (`Cmd+V` on macOS). A pasted screenshot appears as an attachment such as `[Image 1]`. You can add more images or text before pressing Enter to submit.
+
+On Windows, you can also copy one or more local images in File Explorer and paste them directly. All items must be drive-letter paths to PNG, JPG, JPEG, GIF, WebP or AVIF files. If Windows PowerShell is restricted, use **Copy as path** in File Explorer and paste the path.
+
+The shortcut applies only to a focused local terminal with the configured name while its alternate screen is active. Other terminals, remote windows and right-click paste keep VS Code's behavior. If you customize `terminal.integrated.commandsToSkipShell`, include `ocv2.paste` in your list. Forwarding shortcuts to the shell or remapping OpenCode's `prompt.paste` may affect pasting.
 
 ### Add multiple files
 
@@ -86,6 +95,7 @@ The extension list, editor title bar, and newly created terminals use the OpenCo
 | `ocv2.terminalName` | `opencode` | Terminal name used to decide whether to reuse a session. Keeping the default lets it reuse a terminal you opened manually |
 | `ocv2.injectOnLaunch` | `false` | Also inject the reference when creating a new terminal. Off by default — see below |
 | `ocv2.hideSessionTabs` | `true` | Hide OpenCode's session tab strip in new terminals. Disable to follow OpenCode's own settings |
+| `ocv2.nativePaste` | `true` | Let local OpenCode handle the paste shortcut. Disable to restore VS Code's behavior immediately |
 
 ### Session tabs
 
@@ -96,6 +106,8 @@ After installing this version or changing `ocv2.hideSessionTabs`, run **Open ope
 ## How it works
 
 Terminal only. The extension spawns exactly `opencode` (no flags), sets `OPENCODE_CALLER=vscode`, and writes references into the running TUI with `terminal.sendText`. It never calls opencode's HTTP endpoints, never parses its output, and never probes which CLI version is installed.
+
+The paste shortcut sends the Ctrl+V control character so OpenCode can read the system clipboard. On Windows, when the clipboard has no text, the extension first checks for copied files using the built-in Windows PowerShell. It passes supported image paths in a single bracketed paste so OpenCode can attach them. The extension never saves screenshots or overwrites the clipboard. Switching terminals or losing window focus during the lookup cancels the paste.
 
 With `ocv2.hideSessionTabs` enabled, each new terminal receives `OPENCODE_CLI_CONFIG_CONTENT` with `tabs.mode: "off"` and `tabs.enabled: false`. OpenCode merges this over its global `cli.json`; the extension does not edit that file or session storage. Existing inline JSON settings inherited from the extension process or the current platform's `terminal.integrated.env.*` setting are preserved, except for these two tab toggles. Disabling the setting leaves the inline environment configuration untouched.
 
@@ -127,6 +139,7 @@ For interactive verification, open this folder in VS Code and press `F5`:
 2. Add multiple Explorer files and check their references in the TUI input.
 3. Use a real diagnostic's quick fix, edit the draft, and verify its file, lines, and message in the TUI.
 4. Try each selection template and cancel both the picker and the edit step. Confirm that adding a draft never submits it automatically.
+5. Paste a screenshot and text into OpenCode. On Windows, also paste multiple images copied in File Explorer with spaces and Chinese characters in their names. Check the attachment count, text and existing draft. Verify default paste in a different terminal and with `ocv2.nativePaste` off.
 
 Package checks must include `out/extension.js` and both `package.nls*.json` files and exclude `src/`, `test/`, `.github/`, and `node_modules/`.
 

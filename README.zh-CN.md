@@ -15,7 +15,7 @@
 
 一个面向 **opencode v2** 的 VS Code 扩展。它在 VS Code 里运行 opencode 的终端界面（TUI），并把当前文件或选区以 `@path#Lx-Ly` 引用注入会话。
 
-实现上只做三件事：在集成终端里启动裸 `opencode` 命令、通过终端环境标记调用方并默认隐藏会话标签、用 `terminal.sendText` 把引用写进 TUI。没有 HTTP 客户端、不解析 stdout、不探测版本，详见[实现方式](#实现方式)。
+扩展在集成终端里启动裸 `opencode` 命令，通过终端环境标记调用方并默认隐藏会话标签，用 `terminal.sendText` 发送引用和粘贴按键。没有 HTTP 客户端、不解析 stdout、不探测版本，详见[实现方式](#实现方式)。
 
 对应 `@opencode/cli` 的 v2 版本线，也就是直接运行 `opencode` 就进入 TUI 的那一套。
 
@@ -26,6 +26,7 @@
 | Open opencode | `Ctrl+Esc` | `Cmd+Esc` |
 | Open opencode in new tab | `Ctrl+Shift+Esc` | `Cmd+Shift+Esc` |
 | Add file reference to opencode | `Ctrl+Alt+K` | `Cmd+Alt+K` |
+| 粘贴到本地 OpenCode 输入框 | `Ctrl+V` | `Cmd+V` |
 | 把选中的文件加入 opencode | 资源管理器右键／命令面板 | 同左 |
 | 把错误／警告加入 opencode | 编辑器右键／命令面板／诊断快速修复 | 同左 |
 | 为选区使用 opencode 提示词模板 | 编辑器右键／命令面板 | 同左 |
@@ -35,6 +36,14 @@
 - **Add file reference to opencode**：只注入到正在运行的终端，不会顺带启动一个。
 
 引用格式与 opencode 的 `@` 语法一致：`@src/main.ts`，选中单行是 `@src/main.ts#L37`，多行是 `@src/main.ts#L37-42`。写入时不带结尾换行，你可以继续补内容再发送。
+
+### 粘贴截图和图片文件
+
+等 OpenCode 输入框出现，点击输入框，按 `Ctrl+V`（macOS 用 `Cmd+V`）。截图成功加入后会显示 `[Image 1]` 等附件标记。可以继续粘贴文字或其他图片，按回车才发送。
+
+在 Windows 资源管理器中也可以复制一张或多张本地图片后直接粘贴。支持 PNG、JPG、JPEG、GIF、WebP 和 AVIF。只处理全部为图片的盘符路径列表。若系统限制运行 Windows PowerShell，可在资源管理器选择「复制为路径」再粘贴。
+
+快捷键只在名称匹配、获得焦点且处于备用屏幕的本地终端中生效。普通终端、远程窗口和右键粘贴沿用 VS Code 的行为。若自定义了 `terminal.integrated.commandsToSkipShell`，请在现有列表中保留 `ocv2.paste`。将快捷键直接交给 shell 或改绑 OpenCode 的 `prompt.paste` 可能影响粘贴。
 
 ### 批量添加文件
 
@@ -86,6 +95,7 @@ code --install-extension vscode-opencode-v2-<version>.vsix
 | `ocv2.terminalName` | `opencode` | 终端名，用于判定是否复用会话。保持默认可复用你手动开的那个终端 |
 | `ocv2.injectOnLaunch` | `false` | 新建终端时也注入引用。默认关闭，原因见下 |
 | `ocv2.hideSessionTabs` | `true` | 在新建终端中隐藏 OpenCode 的会话标签栏；关闭后跟随 OpenCode 自身设置 |
+| `ocv2.nativePaste` | `true` | 由本地 OpenCode 处理粘贴快捷键。关闭后立即恢复 VS Code 原有行为 |
 
 ### 会话标签
 
@@ -95,7 +105,9 @@ code --install-extension vscode-opencode-v2-<version>.vsix
 
 ## 实现方式
 
-只走终端。扩展只会启动裸 `opencode`（不带任何参数），设置 `OPENCODE_CALLER=vscode`，并用 `terminal.sendText` 把引用写进正在运行的 TUI。它从不调用 opencode 的 HTTP 接口、不解析它的输出、也不探测装的是哪个版本。
+只走终端。扩展启动裸 `opencode`（不带任何参数），设置 `OPENCODE_CALLER=vscode`，并用 `terminal.sendText` 把引用写进正在运行的 TUI。它从不调用 opencode 的 HTTP 接口、不解析它的输出、也不探测装的是哪个版本。
+
+粘贴时，扩展发送 Ctrl+V 控制字符，由 OpenCode 读取系统剪贴板。Windows 剪贴板没有文本时，扩展会先用系统自带的 Windows PowerShell 查询文件列表。对于支持的图片文件，扩展通过终端的括号粘贴协议一次传入路径，由 OpenCode 读取附件。扩展不保存截图、不改写剪贴板。若读取期间切换终端或窗口失焦，本次操作取消。
 
 启用 `ocv2.hideSessionTabs` 时，每个新建终端会收到包含 `tabs.mode: "off"` 与 `tabs.enabled: false` 的 `OPENCODE_CLI_CONFIG_CONTENT`。OpenCode 将它覆盖合并到全局 `cli.json`；扩展不修改该文件或会话存储。扩展进程继承的、或当前平台 `terminal.integrated.env.*` 中设置的其他内联 JSON 配置会保留，仅覆盖这两个标签开关。关闭此设置后不覆盖内联环境配置。
 
@@ -127,6 +139,7 @@ npm run package      # vsce package → vscode-opencode-v2-<version>.vsix
 2. 从资源管理器加入多个文件，检查 TUI 输入框里的引用。
 3. 使用一条真实诊断的快速修复，编辑草稿，核对 TUI 中的文件、行号和问题文本。
 4. 逐个使用选区模板，并分别取消选择和编辑步骤。确认加入草稿不会自动提交。
+5. 在 OpenCode 输入框粘贴截图和文字。在 Windows 再从资源管理器复制含空格、中文文件名的多张图片并粘贴。确认附件数量、文字和原有草稿正确，切换到普通终端或关闭 `ocv2.nativePaste` 后验证默认粘贴行为。
 
 打包检查必须确认包含 `out/extension.js` 和两个 `package.nls*.json`，不包含 `src/`、`test/`、`.github/` 和 `node_modules/`。
 

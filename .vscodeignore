@@ -7,6 +7,7 @@ tsconfig.json
 .gitattributes
 .editorconfig
 AGENTS.md
+RELEASE-*.md
 **/*.map
 **/*.ts
 node_modules/**
